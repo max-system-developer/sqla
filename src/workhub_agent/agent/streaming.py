@@ -11,8 +11,9 @@ import anyio
 from agents import Agent, RunConfig, Runner, StreamEvent, TResponseInputItem, gen_trace_id
 
 from workhub_agent.agent.context import AgentDeps
+from workhub_agent.agent.dashboards import public_spec, wants_dashboard
 from workhub_agent.agent.events import STATUS_ARG, AgentEvent, EventKind
-from workhub_agent.models import ChartSpec
+from workhub_agent.models import ChartSpec, DashboardData, DashboardSpec, SavedDashboard
 from workhub_agent.store.conversations import TurnRecord
 
 logger = logging.getLogger(__name__)
@@ -55,17 +56,27 @@ class EventTranslator:
 
     A tool call becomes a `status` event carrying the model's own description of the step (its
     `status` argument); a status identical to the previous one is not repeated. Charts that the
-    render_chart tool appended to `charts` (the run's `AgentDeps.charts`) are sent after the
-    next tool output.
+    render_chart tool appended to `charts` (the run's `AgentDeps.charts`), and dashboards that
+    render_dashboard appended to `dashboards` with their rows in `rows`, are sent after the next
+    tool output.
     """
 
-    def __init__(self, run_id: str, charts: list[ChartSpec]) -> None:
+    def __init__(
+        self,
+        run_id: str,
+        charts: list[ChartSpec],
+        dashboards: list[SavedDashboard] | None = None,
+        rows: dict[str, DashboardData] | None = None,
+    ) -> None:
         self.run_id = run_id
         self.seq = 0
         self.last_status: str | None = None
         self.tools_used: list[str] = []
         self._charts = charts
         self._charts_sent = 0
+        self._dashboards = dashboards if dashboards is not None else []
+        self._dashboards_sent = 0
+        self._rows = rows if rows is not None else {}
         self._reasoning_sent = False
 
     def event(
@@ -75,10 +86,19 @@ class EventTranslator:
         *,
         tool: str | None = None,
         chart: ChartSpec | None = None,
+        dashboard: DashboardSpec | None = None,
+        data: DashboardData | None = None,
     ) -> AgentEvent:
         self.seq += 1
         return AgentEvent(
-            run_id=self.run_id, seq=self.seq, kind=kind, text=text, tool=tool, chart=chart
+            run_id=self.run_id,
+            seq=self.seq,
+            kind=kind,
+            text=text,
+            tool=tool,
+            chart=chart,
+            dashboard=dashboard,
+            data=data,
         )
 
     def _status(self, text: str, tool: str) -> list[AgentEvent]:
@@ -110,7 +130,14 @@ class EventTranslator:
             if sdk_event.name == "tool_output":
                 new_charts = self._charts[self._charts_sent :]
                 self._charts_sent = len(self._charts)
-                return [self.event("chart", chart=chart) for chart in new_charts]
+                new_dashboards = self._dashboards[self._dashboards_sent :]
+                self._dashboards_sent = len(self._dashboards)
+                return [self.event("chart", chart=chart) for chart in new_charts] + [
+                    self.event(
+                        "dashboard", dashboard=public_spec(saved), data=self._rows.get(saved.id)
+                    )
+                    for saved in new_dashboards
+                ]
 
         return []
 
@@ -139,7 +166,8 @@ async def stream_agent_events(
     every case: completed, failed, or cancelled because the consumer stopped iterating."""
     user = deps.user
     run_id = gen_trace_id()
-    translator = EventTranslator(run_id, deps.charts)
+    translator = EventTranslator(run_id, deps.charts, deps.dashboards, deps.dashboard_rows)
+    deps.wants_dashboard = wants_dashboard(question)
     t0 = time.perf_counter()
     outcome: Literal["completed", "failed", "cancelled"] = "cancelled"
     error: str | None = None
@@ -198,7 +226,7 @@ async def stream_agent_events(
             output_tokens=usage.output_tokens if usage else 0,
             duration_ms=round((time.perf_counter() - t0) * 1000),
             worker_pid=os.getpid(),
-            charts=deps.charts,
+            charts=[*deps.charts, *deps.dashboards],
         )
 
         with anyio.CancelScope(shield=True):

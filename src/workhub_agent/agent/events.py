@@ -9,7 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from workhub_agent.models import ChartSpec
+from workhub_agent.models import ChartSpec, DashboardData, DashboardSpec
 
 # Every tool takes this argument: one short Mongolian sentence telling the user what the model is
 # doing in that step. The translator lifts it out of the tool call into a `status` event.
@@ -24,6 +24,8 @@ EventKind = Literal[
     "token",
     # a finished chart in `chart`; the answer places it with [[chart:<id>]]
     "chart",
+    # a finished dashboard in `dashboard` with its rows in `data`; placed like a chart
+    "dashboard",
     # last event of a run: the full answer, or a user-facing error message
     "completed",
     "failed",
@@ -39,3 +41,5 @@ class AgentEvent(BaseModel):
     text: str = ""
     tool: str | None = None  # only set when kind == "status"
     chart: ChartSpec | None = None  # only set when kind == "chart"
+    dashboard: DashboardSpec | None = None  # only set when kind == "dashboard"
+    data: DashboardData | None = None  # only set when kind == "dashboard"

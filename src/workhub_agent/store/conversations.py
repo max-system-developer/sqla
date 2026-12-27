@@ -8,7 +8,7 @@ import asyncpg
 from pydantic import BaseModel, Field
 
 from workhub_agent.auth import UserClaims
-from workhub_agent.models import ChartSpec
+from workhub_agent.models import ChartSpec, DashboardSpec, SavedDashboard
 
 SCHEMA = "agent"
 
@@ -159,7 +159,8 @@ class Turn(BaseModel):
     answer: str | None
     outcome: str
     created_at: datetime
-    charts: list[ChartSpec] = Field(default_factory=list)
+    # Charts, and dashboards without their query.
+    charts: list[ChartSpec | DashboardSpec] = Field(default_factory=list)
 
 
 class TurnRecord(BaseModel):
@@ -180,7 +181,7 @@ class TurnRecord(BaseModel):
     output_tokens: int
     duration_ms: int
     worker_pid: int
-    charts: list[ChartSpec] = Field(default_factory=list)
+    charts: list[ChartSpec | SavedDashboard] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -242,6 +243,24 @@ class ConversationStore:
             limit,
         )
         return [Turn.model_validate(dict(row)) for row in rows]
+
+    async def dashboard(
+        self, conversation_id: UUID, run_id: str, dashboard_id: str
+    ) -> SavedDashboard | None:
+        """A dashboard saved with a turn of this conversation, query included."""
+        charts = await self.pool.fetchval(
+            "SELECT charts FROM agent.turns WHERE conversation_id = $1 AND run_id = $2",
+            conversation_id,
+            run_id,
+        )
+        for item in charts or []:
+            if (
+                isinstance(item, dict)
+                and item.get("kind") == "dashboard"
+                and item.get("id") == dashboard_id
+            ):
+                return SavedDashboard.model_validate(item)
+        return None
 
     async def history(self, conversation_id: UUID, limit: int) -> list[tuple[str, str]]:
         rows = await self.pool.fetch(

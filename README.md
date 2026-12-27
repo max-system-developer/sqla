@@ -4,7 +4,7 @@ Workhub (худалдан авалтын хүсэлт, purchase order, төлб�
 
 1. Асуултад тохирох **read-only SQL** бичнэ,
 2. Тухайн хэрэглэгчийн эрхийн хүрээнд (permission scope) query-г ажиллуулна,
-3. Шаардлагатай бол үр дүнгээс **chart** (Chart.js) зурна,
+3. Шаардлагатай бол үр дүнгээс **chart** (Chart.js) зурна. Хэрэглэгч «дашбоард», «dashboard» эсвэл «самбар» гэж асуувал шүүлт, KPI, олон самбартай **dashboard** гаргана,
 4. Markdown хариултыг **Server-Sent Events (SSE)**-ээр stream хийж буцаана.
 
 Conversation болон run бүрийн telemetry (token usage, ашигласан tool, chart, outcome) нь мөн тэр өгөгдлийн сангийн `agent` schema-д хадгалагдана.
@@ -51,6 +51,7 @@ cp .env.example .env        # дараа нь secret-уудаа бөглөнө
 | `JWT_REQUIRE_EXP` | | `exp` claim-гүй token-ыг татгалзах (default `True`) |
 | `AGENT_MODEL`, `REASONING_EFFORT`, `REASONING_SUMMARY`, `MAX_TURNS` | | Model, reasoning түвшин, нэг хариултад ногдох turn-ийн хязгаар |
 | `MAX_CHARTS_PER_ANSWER`, `MAX_CHART_POINTS` | | Chart-ийн хязгаар |
+| `MAX_DASHBOARD_ROWS` | | Dashboard-ын query-ийн дээд мөр (5000). Мөрүүд browser руу очно, model-д очихгүй |
 | `HISTORY_TURNS`, `HISTORY_ANSWER_MAX_CHARS` | | Өмнөх яриаг model руу хэр их буцааж өгөх |
 | `DB_POOL_MIN_SIZE`, `DB_POOL_MAX_SIZE`, `DB_COMMAND_TIMEOUT_S` | | Connection pool |
 | `STATEMENT_TIMEOUT_MS`, `MAX_RESULTS_ROWS` | | Model-ийн бичсэн query бүрийн хязгаар |
@@ -122,7 +123,8 @@ docker compose down               # зогсоох
 | `GET` | `/health` | DB connection шалгах |
 | `POST` | `/conversations` | Шинэ conversation үүсгэх. Body: `{"title": "..."}` (optional) |
 | `GET` | `/conversations` | Хэрэглэгчийн conversation-ууд, сүүлд шинэчлэгдсэн нь эхэндээ |
-| `GET` | `/conversations/{id}/turns` | Conversation-ийн асуулт, хариулт, chart-ууд |
+| `GET` | `/conversations/{id}/turns` | Conversation-ийн асуулт, хариулт, chart болон dashboard-ууд (query-гүй) |
+| `GET` | `/conversations/{id}/dashboards/{run_id}/{dashboard_id}` | Хадгалсан dashboard-ын мөрүүдийг уншигчийн одоогийн эрхээр дахин query хийж буцаана |
 | `POST` | `/conversations/{id}/ask` | Асуулт асуух; хариултыг SSE-ээр stream хийнэ. Body: `{"question": "..."}` |
 | `DELETE` | `/conversations/{id}` | Conversation-ийг soft-delete хийх (`204`) |
 | `GET` | `/viewer/` | Stream viewer хуудас, зөвхөн `STREAM_VIEWER=true` үед |
@@ -172,6 +174,7 @@ curl -s -X DELETE $BASE/conversations/$CONV -H "Authorization: Bearer $TOKEN"
 | `reasoning` | Model-ийн reasoning summary-ийн хэсэг. Зөвхөн `REASONING_SUMMARY` нь `none` биш үед; хэл нь баталгаагүй. |
 | `token` | Markdown хариултын хэсэг (`text`) |
 | `chart` | Бэлэн chart (`chart` дотор Chart.js маягийн `labels`, `datasets`). Хариултын текстэд `[[chart:<id>]]` мөрөөр байрлана. |
+| `dashboard` | Бэлэн dashboard: `dashboard` дотор шүүлт, KPI, самбаруудын тодорхойлолт, `data` дотор мөрүүд. Chart шиг `[[chart:<id>]]` мөрөөр байрлана. `render_dashboard` tool нь зөвхөн асуултад dashboard гэсэн үг байвал model-д санал болгогдоно. |
 | `completed` | Сүүлийн event. `text` нь бүтэн хариулт. |
 | `failed` | Сүүлийн event. `text` нь хэрэглэгчид харуулах алдааны мессеж. |
 

@@ -3,10 +3,18 @@ from agents import RunContextWrapper, Tool, function_tool
 
 from workhub_agent.agent.charts import ChartRejected, build_chart
 from workhub_agent.agent.context import AgentDeps
+from workhub_agent.agent.dashboards import DashboardRejected, build_dashboard, summarize
 from workhub_agent.data.db import fetch, get_table_metadata
 from workhub_agent.data.schema import render_table
 from workhub_agent.data.sql_guard import QueryRejected, prepare_query
-from workhub_agent.models import ChartType, ChartUnit, SavedResult
+from workhub_agent.models import (
+    ChartType,
+    ChartUnit,
+    DashboardColumn,
+    Kpi,
+    Panel,
+    SavedResult,
+)
 
 
 @function_tool
@@ -152,4 +160,119 @@ async def render_chart(
     )
 
 
-ALL_TOOLS: list[Tool] = [run_query, describe_table, render_chart]
+def _dashboard_asked(ctx: RunContextWrapper[AgentDeps], agent: object) -> bool:
+    return ctx.context.wants_dashboard
+
+
+@function_tool(is_enabled=_dashboard_asked)
+async def render_dashboard(
+    ctx: RunContextWrapper[AgentDeps],
+    status: str,
+    sql: str,
+    title: str,
+    subtitle: str,
+    columns: list[DashboardColumn],
+    filters: list[str],
+    kpis: list[Kpi],
+    panels: list[Panel],
+) -> str:
+    """Shows the user an interactive dashboard: filters, KPI cards and panels that the browser
+    recomputes whenever a filter changes. Offered only because the user asked for a dashboard;
+    make exactly one, then answer briefly.
+
+    Design it in one call:
+    - sql returns ONE ROW PER RECORD (e.g. one per request), not aggregates, with readable
+      Mongolian values: company and department names, status names (request_status.name),
+      Тийм/Үгүй, a month column (date_trunc('month', created_at)::date), creator names, counts or
+      amounts. Up to 5000 rows reach the browser; order newest first. Your row filters apply as
+      in run_query. You see only a summary of the rows, never the rows themselves.
+    - columns: every result column the dashboard uses, with a Mongolian label and a kind:
+      category (text to group or filter by), month (at most one), number (counts or amounts;
+      unit count or money). Use unit "number" for category and month columns.
+    - filters: 3-6 columns shown as dropdowns above the dashboard; a month column becomes a
+      from/to range. Prefer status, company, department, month and yes/no columns.
+    - kpis: 3-6 cards. Each counts (value null) or sums (value = a number column) the rows of a
+      segment: {label, column, values} picks rows whose column is one of values; column null and
+      values [] means every row. tone: neutral for totals, good for finished, bad for cancelled,
+      warning for urgent or late, accent otherwise. show_share adds the share of all rows.
+    - panels, in reading order, width 4, 6, 8 or 12 of a 12-column grid. Each panel fills every
+      field; set the ones its type does not use to null, [] or false:
+      timeline: line over the month column, one line per segment (e.g. Нийт, Баталгаажсан,
+        Цуцалсан); cumulative true for running totals. Width 12.
+      donut / pie: shares of a category column (column), largest `top` groups. Width 4.
+      bar: horizontal bars, largest `top` groups of column (departments, creators).
+      stacked_bar: largest `top` groups of column, each split by stack_by (e.g. company by status).
+      month_bars: vertical bars per month, optionally split by stack_by.
+      radar: one axis per segment (3-8 segments).
+      funnel: stages as segments, widest first (e.g. Үүсгэсэн = all rows, Илгээсэн = statuses past
+        draft, Баталгаажсан).
+      table: the rows, with the columns listed in `columns` (first 200 shown).
+    Segment values must be values that occur in the data, exactly as the query writes them; run
+    a GROUP BY query first when unsure. When the user describes a dashboard, build exactly the
+    panels they asked for.
+
+    After it is created put [[chart:<id>]] on its own line, followed by two or three sentences on
+    what stands out. Do not restate every number; the dashboard shows them.
+
+    Args:
+        status: Shown to the user live while this runs. One short Mongolian sentence, e.g.
+            "Захиалгын хүсэлтийн самбарыг бэлдэж байна".
+        sql: One PostgreSQL SELECT returning one row per record.
+        title: Mongolian dashboard title, e.g. "Захиалгын хүсэлтийн самбар".
+        subtitle: One short Mongolian line on what the rows are, e.g. "2026 оны захиалгын
+            хүсэлтүүд, хүсэлт бүр нэг мөр".
+        columns: The result columns used, with Mongolian labels and kinds.
+        filters: Column names shown as filters.
+        kpis: KPI cards.
+        panels: Panels in reading order.
+    """
+    deps = ctx.context
+    if deps.dashboards:
+        return "A dashboard was already made for this answer. Refer to it instead."
+    try:
+        prepared = prepare_query(sql, deps.db_config.filters_for(deps.access))
+    except QueryRejected as error:
+        return f"Query rejected: {error} Fix the SQL and try again."
+    try:
+        result = await fetch(
+            deps.pool,
+            prepared,
+            max_rows=deps.settings.max_dashboard_rows,
+            timeout_ms=deps.settings.statement_timeout_ms,
+        )
+    except asyncpg.PostgresError as error:
+        return f"PostgreSQL error ({type(error).__name__}): {error}"
+
+    try:
+        dashboard, data, warnings = build_dashboard(
+            dashboard_id=f"Dashboard_{len(deps.dashboards) + 1}",
+            title=title,
+            subtitle=subtitle,
+            sql=sql,
+            result=result,
+            columns=columns,
+            filters=filters,
+            kpis=kpis,
+            panels=panels,
+        )
+    except DashboardRejected as error:
+        return f"Dashboard not created: {error}. Fix it and call render_dashboard again."
+
+    if warnings:
+        # Not created: a segment that matches nothing would show the user an empty card.
+        return (
+            "Dashboard not created, these segments match no row:\n- "
+            + "\n- ".join(warnings)
+            + "\nUse values that occur in the data and call render_dashboard again."
+        )
+
+    deps.dashboards.append(dashboard)
+    deps.dashboard_rows[dashboard.id] = data
+    return (
+        f"{dashboard.id} created with {len(dashboard.kpis)} KPIs and {len(dashboard.panels)} "
+        f"panels.\n{summarize(dashboard, data)}\nPut [[chart:{dashboard.id}]] on its own line "
+        f"where the dashboard belongs."
+    )
+
+
+ALL_TOOLS: list[Tool] = [run_query, describe_table, render_chart, render_dashboard]

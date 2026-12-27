@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     max_turns: int = 20
     max_charts_per_answer: int = 3
     max_chart_points: int = 60  # bars, points or slices along the x axis
+    # Rows a dashboard query may return. They go to the browser, never to the model.
+    max_dashboard_rows: int = 5000
 
     # Conversation history fed back to the model
     history_turns: int = 5  # most recent completed turns
