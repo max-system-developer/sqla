@@ -186,6 +186,9 @@ async def render_dashboard(
       Тийм/Үгүй, a month column (date_trunc('month', created_at)::date), creator names, counts or
       amounts. Up to 5000 rows reach the browser; order newest first. Your row filters apply as
       in run_query. You see only a summary of the rows, never the rows themselves.
+    - The browser adds up number columns across whatever rows the filters leave, so a money
+      column must hold one currency: keep only MNT rows in the SQL (or one currency the user
+      named), leave out the outlier amounts the notes describe, and say both in the subtitle.
     - columns: every result column the dashboard uses, with a Mongolian label and a kind:
       category (text to group or filter by), month (at most one), number (counts or amounts;
       unit count or money). Use unit "number" for category and month columns.
