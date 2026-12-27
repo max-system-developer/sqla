@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -39,8 +39,66 @@ def chart(source, **overrides):
 
 def test_wide_result_becomes_one_dataset() -> None:
     spec = chart(MONTHLY)
-    assert spec.labels == ["2026-01-01", "2026-02-01", "2026-03-01"]
+    assert spec.labels == ["2026.01", "2026.02", "2026.03"]
     assert spec.datasets[0].data == [120.0, 98.0, 43.0]
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        pytest.param(
+            [date(2024, 1, 1), date(2025, 1, 1), date(2026, 1, 1)],
+            ["2024", "2025", "2026"],
+            id="years",
+        ),
+        pytest.param(
+            [date(2026, 1, 1), date(2026, 4, 1), date(2026, 7, 1)],
+            ["2026 I улирал", "2026 II улирал", "2026 III улирал"],
+            id="quarters",
+        ),
+        pytest.param(
+            [date(2026, 1, 1), date(2026, 4, 1), date(2026, 5, 1)],
+            ["2026.01", "2026.04", "2026.05"],
+            id="months-not-quarters",
+        ),
+        pytest.param(
+            [date(2026, 3, 9), date(2026, 3, 16)], ["2026.03.09", "2026.03.16"], id="days"
+        ),
+        pytest.param(
+            [datetime(2026, 1, 1), datetime(2026, 2, 1)],
+            ["2026.01", "2026.02"],
+            id="date-trunc-timestamps",
+        ),
+    ],
+)
+def test_dates_are_labelled_by_their_period(values: list[date], expected: list[str]) -> None:
+    rows = [[v, i] for i, v in enumerate(values)]
+    assert chart(saved(["month", "requests"], rows)).labels == expected
+
+
+def test_names_and_unit_are_what_the_user_reads() -> None:
+    source = saved(["company", "net", "gross"], [["Макс", 10, 12], ["Сүү", 5, 6]])
+
+    spec = chart(
+        source,
+        kind="bar",
+        x="company",
+        y=["net", "gross"],
+        x_title="Компани",
+        y_labels=["Цэвэр дүн", "Нийт дүн"],
+        unit="money",
+    )
+
+    assert spec.x_title == "Компани"
+    assert [d.label for d in spec.datasets] == ["Цэвэр дүн", "Нийт дүн"]
+    assert spec.unit == "money"
+    # The source is the result's purpose, never the internal result id.
+    assert spec.source == "test"
+
+
+def test_y_labels_must_match_the_y_columns() -> None:
+    with pytest.raises(ChartRejected, match="one name per column"):
+        chart(MONTHLY, y_labels=["a", "b"])
 
 
 def test_long_result_is_pivoted_with_gaps() -> None:

@@ -1,8 +1,9 @@
-from datetime import date
+from collections.abc import Callable, Sequence
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from workhub_agent.models import ChartSpec, ChartType, Dataset, SavedResult
+from workhub_agent.models import ChartSpec, ChartType, ChartUnit, Dataset, SavedResult
 
 MAX_SERIES = 8
 MAX_PIE_SLICES = 8
@@ -23,12 +24,56 @@ def _number(value: Any, column: str) -> float | None:
     return float(value)
 
 
-def _label(value: Any) -> str:
-    if value is None:
-        return "(none)"
+QUARTERS = {1: "I", 4: "II", 7: "III", 10: "IV"}
+
+
+def _as_date(value: Any) -> date | None:
+    """A date, or a timestamp at midnight (what date_trunc returns); None for anything else."""
+    if isinstance(value, datetime):
+        return value.date() if value.time() == datetime.min.time() else None
     if isinstance(value, date):
-        return value.isoformat()
-    return str(value)
+        return value
+    return None
+
+
+def _date_format(dates: Sequence[date]) -> Callable[[date], str]:
+    """Picks the coarsest label the dates allow: year, quarter, month or day."""
+    if all(d.day == 1 for d in dates):
+        months = {d.month for d in dates}
+        if months == {1}:
+            return lambda d: str(d.year)
+        steps = [
+            (b.year - a.year) * 12 + b.month - a.month
+            for a, b in zip(sorted(dates), sorted(dates)[1:], strict=False)
+        ]
+        if months <= set(QUARTERS) and len(dates) > 1 and all(s % 3 == 0 for s in steps):
+            return lambda d: f"{d.year} {QUARTERS[d.month]} улирал"
+        return lambda d: f"{d.year}.{d.month:02d}"
+    return lambda d: f"{d.year}.{d.month:02d}.{d.day:02d}"
+
+
+def _labeler(values: Sequence[Any]) -> Callable[[Any], str]:
+    """Labels for the x values: dates read as «2026.01», «2026 III улирал» or «2026»."""
+    dates = [_as_date(v) for v in values if v is not None]
+    if dates and all(d is not None for d in dates):
+        fmt = _date_format([d for d in dates if d is not None])
+    else:
+        fmt = None
+
+    def label(value: Any) -> str:
+        if value is None:
+            return "(хоосон)"
+        if fmt is not None:
+            day = _as_date(value)
+            if day is not None:
+                return fmt(day)
+        if isinstance(value, datetime):
+            return value.strftime("%Y.%m.%d %H:%M")
+        if isinstance(value, date):
+            return value.isoformat()
+        return str(value)
+
+    return label
 
 
 def build_chart(
@@ -43,6 +88,9 @@ def build_chart(
     title: str,
     y_title: str,
     max_points: int,
+    x_title: str = "",
+    y_labels: Sequence[str] | None = None,
+    unit: ChartUnit = "number",
 ) -> ChartSpec:
     result = saved.result
     if result.truncated:
@@ -62,18 +110,26 @@ def build_chart(
             f"Columns {missing} are not in {result_id}. Received columns are: {result.columns}"
         )
 
+    if y_labels and len(y_labels) != len(y):
+        raise ChartRejected(
+            f"y_labels has {len(y_labels)} names for {len(y)} y columns. Give one name per column."
+        )
+
     col_id = {name: i for i, name in enumerate(result.columns)}
+    _label = _labeler([row[col_id[x]] for row in result.rows])
+    names = dict(zip(y, y_labels or y, strict=True))
 
     if series:
         # long format -> pivot into wide format datasets
         if len(y) != 1:
             raise ChartRejected("With series=..., give exactly one y column.")
 
+        _group = _labeler([row[col_id[series]] for row in result.rows])
         labels: dict[str, None] = {}
         groups: dict[str, dict[str, float | None]] = {}
 
         for row in result.rows:
-            label, group = _label(row[col_id[x]]), _label(row[col_id[series]])
+            label, group = _label(row[col_id[x]]), _group(row[col_id[series]])
             labels[label] = None
             points = groups.setdefault(group, {})
             if label in points:
@@ -97,7 +153,8 @@ def build_chart(
             )
 
         datasets = [
-            Dataset(label=c, data=[_number(row[col_id[c]], c) for row in result.rows]) for c in y
+            Dataset(label=names[c], data=[_number(row[col_id[c]], c) for row in result.rows])
+            for c in y
         ]
 
     if len(label_list) > max_points:
@@ -120,7 +177,8 @@ def build_chart(
         title=title,
         labels=label_list,
         datasets=datasets,
-        x_title=x,
+        x_title=x_title,
         y_title=y_title,
-        source=f"{result_id}: {saved.purpose}",
+        source=saved.purpose,
+        unit=unit,
     )

@@ -6,7 +6,7 @@ from workhub_agent.agent.context import AgentDeps
 from workhub_agent.data.db import fetch, get_table_metadata
 from workhub_agent.data.schema import render_table
 from workhub_agent.data.sql_guard import QueryRejected, prepare_query
-from workhub_agent.models import ChartType, SavedResult
+from workhub_agent.models import ChartType, ChartUnit, SavedResult
 
 
 @function_tool
@@ -89,8 +89,11 @@ async def render_chart(
     x: str,
     y: list[str],
     title: str,
+    x_title: str,
+    unit: ChartUnit,
     series: str | None = None,
     y_title: str = "",
+    y_labels: list[str] | None = None,
 ) -> str:
     """Shows the user a chart built from a 'run_query' tool response.
 
@@ -105,9 +108,15 @@ async def render_chart(
         chart_type: line for trends over time, bar for comparing categories, pie for shares of one whole
         x: Column for the x axis (or the pie slice labels)
         y: Numeric column(s) to plot. With series (long format), exactly one.
-        title: Short chart title, to be displayed for user.
+        title: Short Mongolian chart title shown to the user, e.g. "Төлбөрийн хүсэлт, сараар".
+        x_title: Mongolian name of the x axis shown to the user, e.g. "Сар" or "Компани". Never a
+            column name.
+        unit: How values are formatted: count (numbers of requests or items), money (amounts in
+            MNT; plot raw amounts, the chart writes «сая ₮» itself), percent (0-100), number.
         series: Optional group column for long-format results; each group becomes its own line or bar set.
-        y_title: Optional unit or meaning of the y axis e.g. "requests" or "MNT, millions".
+        y_title: Optional Mongolian meaning of the y axis, e.g. "Хүсэлтийн тоо" or "Дүн".
+        y_labels: Mongolian names for the y columns, one per column in the same order, shown in
+            the legend and tooltip, e.g. ["Цэвэр дүн", "Нийт дүн"]. Never column names.
     """
     deps = ctx.context
     saved = deps.results.get(result_id)
@@ -127,6 +136,9 @@ async def render_chart(
             title=title,
             y_title=y_title,
             max_points=deps.settings.max_chart_points,
+            x_title=x_title,
+            y_labels=y_labels,
+            unit=unit,
         )
     except ChartRejected as e:
         return f"Chart not created: {e}"

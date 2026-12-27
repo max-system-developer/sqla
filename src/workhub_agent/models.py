@@ -37,6 +37,8 @@ class SavedResult:
 
 
 ChartType = Literal["bar", "line", "pie"]
+# How the client formats values: count (ширхэг), money (MNT, compact «сая ₮»), percent, number.
+ChartUnit = Literal["count", "money", "percent", "number"]
 
 
 class Dataset(BaseModel):
@@ -55,3 +57,4 @@ class ChartSpec(BaseModel):
     x_title: str
     y_title: str
     source: str
+    unit: ChartUnit = "number"
