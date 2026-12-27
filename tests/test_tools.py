@@ -1,5 +1,6 @@
 """run_query as the model sees it: through the SDK's tool invocation, with the database patched."""
 
+import dataclasses
 import json
 from collections.abc import Callable
 from typing import Any
@@ -74,6 +75,19 @@ async def test_filtered_user_query_runs_with_each_filter_once(
     tree = sqlglot.parse_one(sql, read="postgres")
     wheres = [w.this for w in tree.find_all(exp.Where)]
     assert wheres == [sqlglot.parse_one("(created_user_id = 7 OR (FALSE))", into=exp.Condition)]
+
+
+@pytest.mark.anyio
+async def test_admin_query_runs_unfiltered(
+    make_deps: Callable[..., AgentDeps], executed: list[str]
+) -> None:
+    deps = make_deps()
+    deps.access = dataclasses.replace(deps.access, is_admin=True)
+
+    await _call_run_query(deps, "SELECT count(*) AS n FROM request r;")
+
+    [sql] = executed
+    assert sql == "SELECT COUNT(*) AS n FROM request AS r"
 
 
 @pytest.mark.anyio

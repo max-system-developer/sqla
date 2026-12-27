@@ -14,10 +14,10 @@ Stack: FastAPI, [OpenAI Agents SDK](https://github.com/openai/openai-agents-pyth
 ### Аюулгүй байдлын давхаргууд (товч)
 
 - `sqlglot`-оор SQL-ийг parse хийж зөвхөн нэг `SELECT` төрлийн statement зөвшөөрнө (INSERT/UPDATE/DDL татгалзана), `public`-ээс өөр schema руу хандахыг хориглоно.
-- Хэрэглэгч бүрийн харах бичлэгийг Workhub-ийн бичлэгийн эрхээс (`role_company_permission`) асуулт бүрт тооцоолж, `row_filters` (`config/database.yaml`)-ээр query-д автоматаар оруулна. Хязгааргүй харах түвшин байхгүй.
+- Хэрэглэгч бүрийн харах бичлэгийг Workhub-ийн бичлэгийн эрхээс (`role_company_permission`) асуулт бүрт тооцоолж, `row_filters` (`config/database.yaml`)-ээр query-д автоматаар оруулна. Нэр нь `admin` гэсэн role-той хэрэглэгч л шүүлтгүйгээр бүгдийг харна.
 - Query бүр `readonly` transaction дотор, `statement_timeout`-той, мөрийн тооны хязгаартай ажиллана.
 
-Хэрэглэгч дараах хүсэлтүүдийг харна:
+`roles.name = 'admin'` role-той хэрэглэгч бүх хүсэлтийг шүүлтгүй харна. Бусад хэрэглэгч дараах хүсэлтүүдийг харна:
 
 | Юу | Хаанаас |
 |---|---|

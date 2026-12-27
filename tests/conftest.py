@@ -26,6 +26,7 @@ def access_for(
     company_id: int = 20,
     grants: Mapping[str, Sequence[int]] | None = None,
     record: Sequence[int] = (),
+    is_admin: bool = False,
 ) -> AccessScope:
     """A resolved scope: `grants` maps a related_table to list-granted company ids, `record`
     lists the permission_record companies."""
@@ -34,6 +35,7 @@ def access_for(
         company_id=company_id,
         grants={kind: _companies(ids) for kind, ids in (grants or {}).items()},
         record_companies=_companies(record),
+        is_admin=is_admin,
     )
 
 

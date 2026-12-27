@@ -87,7 +87,9 @@ class DatabaseConfig(BaseModel):
         ).strip()
 
     def filters_for(self, scope: AccessScope) -> dict[str, str]:
-        """Every user is filtered: there is no unrestricted level any more."""
+        """Table -> predicate for this user; empty for an admin, who sees everything."""
+        if scope.is_admin:
+            return {}
         request_scope = self.request_scope(scope)
         return {
             table.lower(): template.format(

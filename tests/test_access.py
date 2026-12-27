@@ -9,6 +9,7 @@ from workhub_agent.auth import UserClaims
 from workhub_agent.data.access import (
     ADMIN_ROLE_NAME,
     GRANTS_SQL,
+    IS_ADMIN_SQL,
     KNOWN_CODES_SQL,
     RECORD_COMPANIES_SQL,
     Company,
@@ -29,7 +30,9 @@ class FakePool:
         grants: list[dict[str, Any]],
         known_codes: list[str] | None = None,
         record: list[dict[str, Any]] | None = None,
+        is_admin: bool = False,
     ):
+        self.is_admin = is_admin
         self.grants = grants
         self.known_codes = known_codes or []
         self.record = record or []
@@ -45,6 +48,11 @@ class FakePool:
         if sql == KNOWN_CODES_SQL:
             return [{"code": code} for code in self.known_codes]
         raise AssertionError(f"unexpected SQL: {sql}")
+
+    async def fetchval(self, sql: str, *args: Any) -> bool:
+        assert sql == IS_ADMIN_SQL, sql
+        self.calls.append((sql, args))
+        return self.is_admin
 
     async def execute(self, sql: str) -> str:
         self.executed.append(sql)
@@ -76,8 +84,10 @@ async def test_grants_are_grouped_by_kind_with_company_names() -> None:
     }
     assert access.company_ids("shipment_request") == []
     assert access.record_companies == ()
-    [(_, args), (record_sql, record_args)] = fake.calls
-    assert (record_sql, record_args) == (RECORD_COMPANIES_SQL, (7,))
+    [admin_call, (_, args), record_call] = fake.calls
+    assert admin_call == (IS_ADMIN_SQL, (7, ADMIN_ROLE_NAME))
+    assert record_call == (RECORD_COMPANIES_SQL, (7,))
+    assert not access.is_admin
     assert args[0] == 7
     assert sorted(args[1]) == sorted(LIST_PERMISSIONS.values())
     assert args[2] == ADMIN_ROLE_NAME
@@ -108,8 +118,22 @@ async def test_record_companies_cover_kinds_without_a_list() -> None:
 
     assert access.grants == {}
     assert access.record_companies == (Company(20, "Макс Импекс"), Company(31, "компани 31"))
-    # No list kinds configured: only the permission_record query runs.
-    assert [sql for sql, _ in fake.calls] == [RECORD_COMPANIES_SQL]
+    # No list kinds configured: only the admin check and the permission_record query run.
+    assert [sql for sql, _ in fake.calls] == [IS_ADMIN_SQL, RECORD_COMPANIES_SQL]
+
+
+@pytest.mark.anyio
+async def test_admin_role_sees_everything_without_reading_grants() -> None:
+    fake = FakePool([{"code": "payment_requests.list", "company_id": 20, "department_name": "A"}])
+    fake.is_admin = True
+
+    access = await resolve_access(
+        _pool(fake), UserClaims(user_id=7, company_id=20), LIST_PERMISSIONS
+    )
+
+    assert access.is_admin
+    assert (access.grants, access.record_companies) == ({}, ())
+    assert [sql for sql, _ in fake.calls] == [IS_ADMIN_SQL]
 
 
 @pytest.mark.anyio

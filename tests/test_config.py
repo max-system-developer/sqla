@@ -73,6 +73,12 @@ def test_several_kinds_are_alternatives(make_access: Callable[..., AccessScope])
     )
 
 
+def test_admin_is_not_filtered(make_access: Callable[..., AccessScope]) -> None:
+    assert CONFIG.filters_for(make_access(is_admin=True)) == {}
+    repo = load_database_config(REPO_CONFIG)
+    assert repo.filters_for(make_access(is_admin=True)) == {}
+
+
 def test_filter_table_names_are_lower_cased(make_access: Callable[..., AccessScope]) -> None:
     assert list(CONFIG.filters_for(make_access())) == ["request", "purchase_order"]
 

@@ -105,6 +105,8 @@ def describe_scope(access: AccessScope, listed_kinds: Iterable[str]) -> str:
     `listed_kinds` are the kinds opened by list grants; every other kind follows the
     permission_record companies.
     """
+    if access.is_admin:
+        return "every request of every kind and company (Workhub admin role); no access filter applies."
     none = f"none, so only {OWN_AND_APPROVER}"
     lines = [f"{OWN_AND_APPROVER}, plus all requests in these companies:"]
     for kind in sorted(listed_kinds):

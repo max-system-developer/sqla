@@ -209,6 +209,20 @@ def test_granted_kinds_are_listed_with_company_names(
     assert "- payment_request: Компани 20 (company_id 20), Компани 22 (company_id 22)" in text
 
 
+def test_admin_is_told_everything_is_visible(
+    repo_settings: Settings,
+    make_deps: Callable[..., AgentDeps],
+    make_access: Callable[..., AccessScope],
+) -> None:
+    deps = make_deps()
+    deps.access = make_access(is_admin=True)
+
+    text = _instructions(repo_settings, deps)
+
+    assert "every request of every kind and company (Workhub admin role)" in text
+    assert "limit to those records automatically: none" in text
+
+
 # --- wording ----------------------------------------------------------------------------------
 
 BANNED = [

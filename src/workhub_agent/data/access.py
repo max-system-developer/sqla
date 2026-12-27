@@ -1,6 +1,7 @@
 """Which requests a user may see, resolved from Workhub's own record-access grants.
 
-Two kinds of grant, as in backend-rm:
+A user holding a role named 'admin' (RecordAccessService::ADMIN_ROLE_NAME) sees every record,
+with no filter. Everyone else is limited by two kinds of grant, as in backend-rm:
 
 - List grants. Workhub opens each aggregate list ("Нийт төлбөрийн хүсэлт" and so on) per role and
   company in `role_company_permission`. A grant counts only when the same role also holds the list
@@ -70,6 +71,13 @@ FROM companies c LEFT JOIN department d ON d.department_id = c.id
 ORDER BY c.id
 """
 
+IS_ADMIN_SQL = """
+SELECT EXISTS (
+  SELECT 1 FROM role_user ru JOIN roles r ON r.id = ru.role_id
+  WHERE ru.user_id = $1 AND r.name = $2
+)
+"""
+
 KNOWN_CODES_SQL = "SELECT code FROM permissions WHERE code = ANY($1::text[])"
 
 
@@ -89,6 +97,8 @@ class AccessScope:
     grants: Mapping[str, tuple[Company, ...]] = field(default_factory=dict)
     # Record grants: companies whose requests of every kind without a list permission they see.
     record_companies: tuple[Company, ...] = ()
+    # Holds a role named 'admin': sees everything, and the grants above are not read.
+    is_admin: bool = False
 
     def company_ids(self, kind: str) -> list[int]:
         return [company.id for company in self.grants.get(kind, ())]
@@ -97,10 +107,13 @@ class AccessScope:
 async def resolve_access(
     pool: asyncpg.Pool, user: UserClaims, list_permissions: Mapping[str, str]
 ) -> AccessScope:
-    """Reads the user's list and record grants.
+    """Reads the user's list and record grants, or only that they are an admin.
 
     `list_permissions` maps related_table to permission code (config/database.yaml).
     """
+    if await pool.fetchval(IS_ADMIN_SQL, user.user_id, ADMIN_ROLE_NAME):
+        return AccessScope(user_id=user.user_id, company_id=user.company_id, is_admin=True)
+
     kinds_by_code: dict[str, list[str]] = {}
     for kind, code in list_permissions.items():
         kinds_by_code.setdefault(code, []).append(kind)
