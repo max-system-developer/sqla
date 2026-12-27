@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import pytest
 from agents import RunContextWrapper
@@ -12,7 +12,7 @@ from agents import RunContextWrapper
 from workhub_agent.agent import builder, prompt
 from workhub_agent.agent.context import AgentDeps
 from workhub_agent.agent.prompt import PromptError
-from workhub_agent.auth import UserClaims
+from workhub_agent.data.access import AccessScope
 from workhub_agent.settings import Settings
 
 REPO_PROMPT = Path(__file__).resolve().parent.parent / "config" / "prompt.md"
@@ -83,47 +83,44 @@ def test_limits_come_from_settings(settings: Settings) -> None:
         "max_turns": "27",
         "global_notes": "notes",
         "schema": "schema",
+        "examples": "None.",
     }
 
 
-def test_today_follows_the_configured_timezone_not_the_server(settings: Settings) -> None:
-    user = UserClaims(user_id=1, company_id=2, permission=3)
+def test_today_follows_the_configured_timezone_not_the_server(
+    settings: Settings, make_access: Callable[..., AccessScope]
+) -> None:
+    access = make_access(user_id=1, company_id=2)
     late_utc = datetime(2026, 11, 30, 20, 0, tzinfo=UTC)  # already 1 December in UTC+8
 
-    ulaanbaatar = prompt.run_values(settings, user, {}, now=late_utc)
-    utc = prompt.run_values(settings.model_copy(update={"timezone": "UTC"}), user, {}, now=late_utc)
+    ulaanbaatar = prompt.run_values(settings, access, {}, now=late_utc)
+    utc = prompt.run_values(
+        settings.model_copy(update={"timezone": "UTC"}), access, {}, now=late_utc
+    )
 
     assert ulaanbaatar["current_date"] == "2026-12-01"
     assert utc["current_date"] == "2026-11-30"
 
 
-@pytest.mark.parametrize(
-    ("permission", "filters", "expected"),
-    [
-        pytest.param(
-            1,
-            {"request": "created_user_id = 7"},
-            "request WHERE created_user_id = 7",
-            id="filtered",
-        ),
-        pytest.param(3, {}, "none", id="master"),
-    ],
-)
-def test_run_values_describe_user_and_filters(
-    settings: Settings,
-    permission: Literal[1, 3],
-    filters: dict[str, str],
-    expected: str,
+def test_run_values_describe_user_scope_and_filtered_tables(
+    settings: Settings, make_access: Callable[..., AccessScope]
 ) -> None:
-    user = UserClaims(user_id=7, company_id=20, permission=permission)
+    access = make_access(grants={"payment_request": [20, 22]}, record=[20])
+    filters = {"request": "long predicate", "customer": "another predicate"}
 
-    values = prompt.run_values(settings, user, filters)
+    values = prompt.run_values(settings, access, filters, ["purchase_request", "payment_request"])
 
+    none = f"none, so only {prompt.OWN_AND_APPROVER}"
     assert set(values) == set(prompt.RUN_KEYS)
     assert values["user"] == "user_id=7, company_id=20"
-    assert values["access_level"].startswith(str(permission))
-    assert values["row_filters"] == expected
-    assert values["scope"] == prompt.SCOPE[permission]
+    assert values["row_filters"] == "customer, request"
+    assert values["scope"].splitlines() == [
+        f"{prompt.OWN_AND_APPROVER}, plus all requests in these companies:",
+        "- payment_request: Компани 20 (company_id 20), Компани 22 (company_id 22)",
+        f"- purchase_request: {none}",
+        "- every other kind (purchase_order, request_for_quotation, request_calls and the rest):"
+        " Компани 20 (company_id 20)",
+    ]
 
 
 def test_invalid_timezone_is_rejected(settings: Settings) -> None:
@@ -150,11 +147,15 @@ def repo_settings(settings: Settings) -> Settings:
     return settings.model_copy(update={"prompt_path": REPO_PROMPT})
 
 
-@pytest.mark.parametrize("permission", [1, 2, 3])
+@pytest.mark.parametrize(
+    "grants", [None, {"payment_request": [20, 22]}], ids=["no-grants", "granted"]
+)
 def test_final_instruction_has_no_unresolved_placeholder(
-    repo_settings: Settings, make_deps: Callable[..., AgentDeps], permission: int
+    repo_settings: Settings,
+    make_deps: Callable[..., AgentDeps],
+    grants: dict[str, list[int]] | None,
 ) -> None:
-    text = _instructions(repo_settings, make_deps(permission))
+    text = _instructions(repo_settings, make_deps(grants))
 
     assert prompt.placeholders(text) == set()
     assert "SCHEMA-TEXT" in text
@@ -171,8 +172,14 @@ def test_limits_in_the_instruction_follow_settings(
             "max_turns": 27,
         }
     )
-    deps = make_deps(1)
-    deps = AgentDeps(pool=deps.pool, db_config=deps.db_config, settings=custom, user=deps.user)
+    deps = make_deps()
+    deps = AgentDeps(
+        pool=deps.pool,
+        db_config=deps.db_config,
+        settings=custom,
+        user=deps.user,
+        access=deps.access,
+    )
 
     text = _instructions(custom, deps)
 
@@ -180,21 +187,26 @@ def test_limits_in_the_instruction_follow_settings(
         assert re.search(rf"(?<![\w.]){number}(?![\w.])", text), number
 
 
-def test_filtered_user_is_told_which_filters_apply(
+def test_user_without_grants_is_told_own_and_approver_only(
     repo_settings: Settings, make_deps: Callable[..., AgentDeps]
 ) -> None:
-    text = _instructions(repo_settings, make_deps(1))
+    text = _instructions(repo_settings, make_deps())
 
-    assert "request WHERE created_user_id = 7" in text
+    none = f"none, so only {prompt.OWN_AND_APPROVER}"
+    assert f"- payment_request: {none}" in text
+    assert f"and the rest): {none}" in text
+    assert "limit to those records automatically: request" in text
     assert "user_id=7, company_id=20" in text
+    # The long predicates are applied by the tools, not shown to the model.
+    assert "created_user_id = 7" not in text
 
 
-def test_master_is_told_nothing_is_filtered(
+def test_granted_kinds_are_listed_with_company_names(
     repo_settings: Settings, make_deps: Callable[..., AgentDeps]
 ) -> None:
-    text = _instructions(repo_settings, make_deps(3))
+    text = _instructions(repo_settings, make_deps({"payment_request": [20, 22]}))
 
-    assert "WHERE created_user_id" not in text
+    assert "- payment_request: Компани 20 (company_id 20), Компани 22 (company_id 22)" in text
 
 
 # --- wording ----------------------------------------------------------------------------------
@@ -211,11 +223,3 @@ BANNED = [
 @pytest.mark.parametrize("pattern", BANNED)
 def test_prompt_wording_avoids_threats_and_authors_voice(pattern: str) -> None:
     assert not re.search(pattern, REPO_PROMPT.read_text(encoding="utf-8"))
-
-
-def test_master_scope_is_all_companies_whatever_the_user_company(
-    repo_settings: Settings, make_deps: Callable[..., AgentDeps]
-) -> None:
-    text = _instructions(repo_settings, make_deps(3))
-
-    assert "Default scope of every answer: all companies, with no restriction." in text

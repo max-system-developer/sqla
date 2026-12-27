@@ -6,7 +6,7 @@ import pytest
 from workhub_agent.auth import ALGORITHM, InvalidToken, UserClaims, create_token, decode_token
 
 SECRET = "test-secret-" + "x" * 64
-CLAIMS = UserClaims(user_id=15, company_id=20, permission=2)
+CLAIMS = UserClaims(user_id=15, company_id=20)
 
 
 def test_round_trip() -> None:
@@ -36,15 +36,20 @@ def test_missing_exp_depends_on_require_exp() -> None:
 @pytest.mark.parametrize(
     "payload",
     [
-        pytest.param({"user_id": 1, "company_id": 1, "permission": 4}, id="unknown-permission"),
-        pytest.param({"user_id": 1, "permission": 1}, id="missing-company"),
-        pytest.param({"user_id": "abc", "company_id": 1, "permission": 1}, id="non-numeric-user"),
+        pytest.param({"user_id": 1}, id="missing-company"),
+        pytest.param({"user_id": "abc", "company_id": 1}, id="non-numeric-user"),
     ],
 )
 def test_invalid_claims_are_rejected(payload: dict[str, object]) -> None:
     token = jwt.encode(payload, SECRET, algorithm=ALGORITHM)
     with pytest.raises(InvalidToken):
         decode_token(token, SECRET, require_exp=False)
+
+
+def test_legacy_permission_claim_is_ignored() -> None:
+    """Older proxies still send a permission level; access no longer depends on it."""
+    token = jwt.encode({**CLAIMS.model_dump(), "permission": 3}, SECRET, algorithm=ALGORITHM)
+    assert decode_token(token, SECRET, require_exp=False) == CLAIMS
 
 
 def test_other_algorithms_are_rejected() -> None:

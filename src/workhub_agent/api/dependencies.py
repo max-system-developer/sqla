@@ -41,7 +41,7 @@ UserDep = Annotated[UserClaims, Depends(get_current_user)]
 
 
 async def get_agent_deps(runtime: RuntimeDep, user: UserDep) -> AgentDeps:
-    return runtime.deps_for(user)
+    return await runtime.deps_for(user)
 
 
 AgentDepsDep = Annotated[AgentDeps, Depends(get_agent_deps)]

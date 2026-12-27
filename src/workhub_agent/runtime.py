@@ -14,6 +14,7 @@ from agents import Agent
 from workhub_agent.agent.builder import build_agent, configure_openai
 from workhub_agent.agent.context import AgentDeps
 from workhub_agent.auth import UserClaims
+from workhub_agent.data.access import AccessScope, resolve_access, verify_access_tables
 from workhub_agent.data.config import DatabaseConfig, load_database_config
 from workhub_agent.data.db import open_pool
 from workhub_agent.data.schema import load_schema_text
@@ -36,9 +37,15 @@ class Runtime:
     store: ConversationStore
     agent: Agent[AgentDeps]
 
-    def deps_for(self, user: UserClaims) -> AgentDeps:
+    async def deps_for(self, user: UserClaims) -> AgentDeps:
+        # Resolved per question, so a grant changed in Workhub applies to the next question.
+        access = await resolve_access(self.pool, user, self.db_config.access.list_permissions)
         return AgentDeps(
-            pool=self.pool, db_config=self.db_config, settings=self.settings, user=user
+            pool=self.pool,
+            db_config=self.db_config,
+            settings=self.settings,
+            user=user,
+            access=access,
         )
 
 
@@ -62,6 +69,17 @@ async def open_runtime(settings: Settings) -> AsyncGenerator[Runtime]:
 
         await store.verify_schema()
         logger.info("✔️ Conversation tables are present and writable.")
+
+        nobody = AccessScope(user_id=-1, company_id=0)
+        unknown = await verify_access_tables(
+            pool, db_config.access.list_permissions, db_config.request_scope(nobody)
+        )
+        if unknown:
+            logger.warning(
+                "Workhub has no list permission %s; nobody gets company grants for those kinds.",
+                ", ".join(unknown),
+            )
+        logger.info("✔️ Record-access grant tables are readable.")
 
         schema_text = await load_schema_text(pool, db_config)  # once per process
         agent = build_agent(settings, db_config, schema_text)

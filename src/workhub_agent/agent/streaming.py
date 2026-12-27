@@ -157,7 +157,10 @@ async def stream_agent_events(
                 workflow_name="Workhub agent",
                 trace_id=run_id,
                 group_id=str(conversation_id),
-                trace_metadata={"user_id": str(user.user_id), "permission": str(user.permission)},
+                trace_metadata={
+                    "user_id": str(user.user_id),
+                    "granted_kinds": ",".join(sorted(deps.access.grants)),
+                },
             ),
         )
 
@@ -183,7 +186,6 @@ async def stream_agent_events(
         record = TurnRecord(
             run_id=run_id,
             user_id=user.user_id,
-            permission=user.permission,
             question=question,
             answer=str(result.final_output)
             if result is not None and outcome == "completed"
@@ -206,11 +208,11 @@ async def stream_agent_events(
                 logger.exception("Could not save turn %s", run_id)
 
         logger.info(
-            "run %s %s user=%s level=%s %dms tools=%s",
+            "run %s %s user=%s grants=%s %dms tools=%s",
             run_id,
             outcome,
             user.user_id,
-            user.permission,
+            ",".join(sorted(deps.access.grants)) or "-",
             record.duration_ms,
             ",".join(translator.tools_used) or "",
         )

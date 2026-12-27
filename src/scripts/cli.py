@@ -43,7 +43,11 @@ async def main(user: UserClaims, conversation_id: UUID | None = None) -> None:
             elif not await runtime.store.is_owner(conversation_id, user.user_id):
                 raise SystemExit("Харилцан ярианы ID хүчингүй байна.")
             async for event in stream_agent_events(
-                runtime.agent, runtime.store, question, runtime.deps_for(user), conversation_id
+                runtime.agent,
+                runtime.store,
+                question,
+                await runtime.deps_for(user),
+                conversation_id,
             ):
                 render(event)
 
@@ -53,11 +57,10 @@ if __name__ == "__main__":
 
     parser.add_argument("--user", type=int, default=18625)
     parser.add_argument("--company", type=int, default=20)
-    parser.add_argument("--permission", type=int, choices=[1, 2, 3], default=3)
     parser.add_argument("--conversation", type=UUID, default=None)
 
     args = parser.parse_args()
 
-    user = UserClaims(user_id=args.user, company_id=args.company, permission=args.permission)
+    user = UserClaims(user_id=args.user, company_id=args.company)
 
     asyncio.run(main(user, args.conversation))

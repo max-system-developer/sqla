@@ -45,11 +45,16 @@ def executed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         pytest.param("DELETE FROM request", id="write"),
     ],
 )
-@pytest.mark.parametrize("permission", [1, 3], ids=["filtered-user", "master"])
+@pytest.mark.parametrize(
+    "grants", [None, {"payment_request": [20, 22]}], ids=["no-grants", "granted"]
+)
 async def test_rejected_sql_is_reported_to_the_model_and_never_executed(
-    make_deps: Callable[..., AgentDeps], executed: list[str], sql: str, permission: int
+    make_deps: Callable[..., AgentDeps],
+    executed: list[str],
+    sql: str,
+    grants: dict[str, list[int]] | None,
 ) -> None:
-    output = await _call_run_query(make_deps(permission), sql)
+    output = await _call_run_query(make_deps(grants), sql)
 
     assert output.startswith("Query rejected: "), output
     assert output.endswith("Fix the SQL and try again.")
@@ -60,25 +65,32 @@ async def test_rejected_sql_is_reported_to_the_model_and_never_executed(
 async def test_filtered_user_query_runs_with_each_filter_once(
     make_deps: Callable[..., AgentDeps], executed: list[str]
 ) -> None:
-    deps = make_deps(1)
+    deps = make_deps()
     output = await _call_run_query(deps, "SELECT count(*) AS n FROM request r")
 
     assert json.loads(output)["result_id"] == "r1"
     assert "r1" in deps.results
     [sql] = executed
     tree = sqlglot.parse_one(sql, read="postgres")
-    wheres = [w.this.sql() for w in tree.find_all(exp.Where)]
-    assert wheres == ["created_user_id = 7"]
+    wheres = [w.this for w in tree.find_all(exp.Where)]
+    assert wheres == [sqlglot.parse_one("(created_user_id = 7 OR (FALSE))", into=exp.Condition)]
 
 
 @pytest.mark.anyio
-async def test_master_query_runs_unfiltered(
+async def test_granted_companies_open_only_their_kind(
     make_deps: Callable[..., AgentDeps], executed: list[str]
 ) -> None:
-    await _call_run_query(make_deps(3), "SELECT count(*) AS n FROM request r;")
+    """There is no unrestricted level: even a user with grants is filtered, per kind."""
+    await _call_run_query(
+        make_deps({"payment_request": [20, 22]}), "SELECT count(*) AS n FROM request r;"
+    )
 
     [sql] = executed
-    assert sql == "SELECT COUNT(*) AS n FROM request AS r"
+    [where] = [w.this for w in sqlglot.parse_one(sql, read="postgres").find_all(exp.Where)]
+    expected = (
+        "(created_user_id = 7 OR ((related_table = 'payment_request' AND company_id IN (20, 22))))"
+    )
+    assert where == sqlglot.parse_one(expected, into=exp.Condition)
 
 
 @pytest.mark.parametrize("tool", tools.ALL_TOOLS, ids=lambda tool: tool.name)

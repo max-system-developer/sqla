@@ -213,7 +213,7 @@ async def app_store(conn: asyncpg.Connection) -> AsyncIterator[ConversationStore
 
 async def _store_works(store: ConversationStore) -> None:
     """Run every statement the store issues, to confirm the check agrees with reality."""
-    user = UserClaims(user_id=1, company_id=1, permission=1)
+    user = UserClaims(user_id=1, company_id=1)
     conversation = await store.create(user, "hello")
     await store.save_turn(
         conversation.id,

@@ -315,7 +315,7 @@ async def _collect(store: FakeStore, deps: AgentDeps, question: str = "Q") -> li
 async def test_completed_run_streams_events_and_saves_the_turn(
     make_deps: Callable[..., AgentDeps], run_with: Callable[[FakeRun], FakeRun]
 ) -> None:
-    deps, store = make_deps(1), FakeStore()
+    deps, store = make_deps(), FakeStore()
     run_with(
         FakeRun(
             [
@@ -341,14 +341,14 @@ async def test_completed_run_streams_events_and_saves_the_turn(
     assert record.tools_used == ["render_chart"]
     assert [c.id for c in record.charts] == ["Chart_1"]
     assert (record.model_calls, record.input_tokens, record.output_tokens) == (2, 100, 20)
-    assert (record.user_id, record.permission, record.run_id) == (7, 1, events[0].run_id)
+    assert (record.user_id, record.permission, record.run_id) == (7, 0, events[0].run_id)
 
 
 @pytest.mark.anyio
 async def test_history_is_sent_before_the_question_with_chart_markers_replaced(
     make_deps: Callable[..., AgentDeps], run_with: Callable[[FakeRun], FakeRun]
 ) -> None:
-    deps = make_deps(1)
+    deps = make_deps()
     store = FakeStore([("Өмнөх", "Тайлан\n[[chart:Chart_1]]\nтөгсгөл")])
     run = run_with(FakeRun([], deps=deps))
 
@@ -365,7 +365,7 @@ async def test_history_is_sent_before_the_question_with_chart_markers_replaced(
 async def test_failed_run_sends_a_user_message_and_records_the_error(
     make_deps: Callable[..., AgentDeps], run_with: Callable[[FakeRun], FakeRun]
 ) -> None:
-    deps, store = make_deps(1), FakeStore()
+    deps, store = make_deps(), FakeStore()
     run = run_with(
         FakeRun(
             [response_created(), tool_called("run_query")],
@@ -389,7 +389,7 @@ async def test_failed_run_sends_a_user_message_and_records_the_error(
 async def test_consumer_stopping_early_saves_a_cancelled_turn(
     make_deps: Callable[..., AgentDeps], run_with: Callable[[FakeRun], FakeRun]
 ) -> None:
-    deps, store = make_deps(1), FakeStore()
+    deps, store = make_deps(), FakeStore()
     run = run_with(FakeRun([response_created(), delta("a"), delta("b")], deps=deps))
 
     stream = stream_agent_events(AGENT, store, "Q", deps, uuid4())

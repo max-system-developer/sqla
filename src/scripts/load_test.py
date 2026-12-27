@@ -64,7 +64,7 @@ async def verify(run_ids: list[str]) -> bool:
 
 async def main(args: argparse.Namespace) -> None:
     secret = get_settings().jwt_secret.get_secret_value()
-    claims = UserClaims(user_id=args.user, company_id=args.company, permission=args.permission)
+    claims = UserClaims(user_id=args.user, company_id=args.company)
     headers = {"Authorization": f"Bearer {create_token(claims, secret)}"}
 
     start = asyncio.Event()
@@ -94,6 +94,5 @@ if __name__ == "__main__":
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     parser.add_argument("--user", type=int, default=18625)
     parser.add_argument("--company", type=int, default=20)
-    parser.add_argument("--permission", type=int, choices=[1, 2, 3], default=3)
     parser.add_argument("--question", default=DEFAULT_QUESTION)
     asyncio.run(main(parser.parse_args()))

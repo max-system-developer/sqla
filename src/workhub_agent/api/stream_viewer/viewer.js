@@ -80,7 +80,7 @@ function showClaims() {
     const claims = JSON.parse(new TextDecoder().decode(bytes));
     const exp = claims.exp ? new Date(claims.exp * 1000).toLocaleString() : "never";
     el.claims.textContent =
-      `user ${claims.user_id} · company ${claims.company_id} · permission ${claims.permission} · expires ${exp}`;
+      `user ${claims.user_id} · company ${claims.company_id} · expires ${exp}`;
   } catch {
     el.claims.textContent = "unreadable JWT payload";
   }

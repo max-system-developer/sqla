@@ -8,19 +8,16 @@ long fixed part cacheable.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from workhub_agent.auth import ACCESS_LEVELS, UserClaims
+from workhub_agent.data.access import AccessScope, Company
+from workhub_agent.data.config import QueryExample
 from workhub_agent.settings import Settings
 
-SCOPE = {
-    1: "the user's own requests only",
-    2: "all requests of the user's own company",
-    3: "all companies, with no restriction",
-}
+OWN_AND_APPROVER = "their own requests and the requests that reached them as an approver"
 
 PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 
@@ -31,8 +28,9 @@ STATIC_KEYS = (
     "max_turns",
     "global_notes",
     "schema",
+    "examples",
 )
-RUN_KEYS = ("current_date", "user", "access_level", "scope", "row_filters")
+RUN_KEYS = ("current_date", "user", "scope", "row_filters")
 
 
 class PromptError(ValueError):
@@ -60,8 +58,28 @@ def load_template(path: Path) -> str:
     return template
 
 
-def static_values(settings: Settings, global_notes: str, schema_text: str) -> dict[str, str]:
-    for name, text in (("global_notes", global_notes), ("schema", schema_text)):
+def render_examples(examples: Sequence[QueryExample]) -> str:
+    """The verified queries as prompt text: question, optional note, then the SQL."""
+    if not examples:
+        return "None."
+    blocks = []
+    for example in examples:
+        lines = [f"Q: {example.question.strip()}"]
+        if example.note.strip():
+            lines.append(f"Note: {example.note.strip()}")
+        lines.append(f"```sql\n{example.sql.strip()}\n```")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def static_values(
+    settings: Settings, global_notes: str, schema_text: str, examples_text: str = "None."
+) -> dict[str, str]:
+    for name, text in (
+        ("global_notes", global_notes),
+        ("schema", schema_text),
+        ("examples", examples_text),
+    ):
         if placeholders(text):
             raise PromptError(
                 f"{name} contains {{{{...}}}} text that would be read as a placeholder"
@@ -73,24 +91,49 @@ def static_values(settings: Settings, global_notes: str, schema_text: str) -> di
         "max_turns": str(settings.max_turns),
         "global_notes": global_notes.strip(),
         "schema": schema_text,
+        "examples": examples_text,
     }
 
 
+def _names(companies: Sequence[Company]) -> str:
+    return ", ".join(f"{c.name} (company_id {c.id})" for c in companies)
+
+
+def describe_scope(access: AccessScope, listed_kinds: Iterable[str]) -> str:
+    """The user's visible records in words, with company names, for the model to state.
+
+    `listed_kinds` are the kinds opened by list grants; every other kind follows the
+    permission_record companies.
+    """
+    none = f"none, so only {OWN_AND_APPROVER}"
+    lines = [f"{OWN_AND_APPROVER}, plus all requests in these companies:"]
+    for kind in sorted(listed_kinds):
+        companies = access.grants.get(kind, ())
+        lines.append(f"- {kind}: {_names(companies) if companies else none}")
+    record = access.record_companies
+    lines.append(
+        "- every other kind (purchase_order, request_for_quotation, request_calls and the "
+        f"rest): {_names(record) if record else none}"
+    )
+    return "\n".join(lines)
+
+
 def run_values(
-    settings: Settings, user: UserClaims, filters: Mapping[str, str], now: datetime | None = None
+    settings: Settings,
+    access: AccessScope,
+    filters: Mapping[str, str],
+    listed_kinds: Iterable[str] = (),
+    now: datetime | None = None,
 ) -> dict[str, str]:
     zone = ZoneInfo(settings.timezone)
     today = (now or datetime.now(zone)).astimezone(zone).date()
     return {
         "current_date": today.isoformat(),
-        "user": f"user_id={user.user_id}, company_id={user.company_id}",
-        "access_level": f"{user.permission} ({ACCESS_LEVELS[user.permission]})",
-        "scope": SCOPE[user.permission],
-        "row_filters": (
-            "; ".join(f"{table} WHERE {predicate}" for table, predicate in filters.items())
-            if filters
-            else "none"
-        ),
+        "user": f"user_id={access.user_id}, company_id={access.company_id}",
+        "scope": describe_scope(access, listed_kinds),
+        # The predicates themselves are long and the tools apply them; the model needs only
+        # to know which tables are limited.
+        "row_filters": ", ".join(sorted(filters)) if filters else "none",
     }
 
 

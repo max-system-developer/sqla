@@ -14,14 +14,19 @@ Stack: FastAPI, [OpenAI Agents SDK](https://github.com/openai/openai-agents-pyth
 ### Аюулгүй байдлын давхаргууд (товч)
 
 - `sqlglot`-оор SQL-ийг parse хийж зөвхөн нэг `SELECT` төрлийн statement зөвшөөрнө (INSERT/UPDATE/DDL татгалзана), `public`-ээс өөр schema руу хандахыг хориглоно.
-- Хэрэглэгчийн permission-оос хамаарч `row_filters` (`config/database.yaml`)-ийг query-д автоматаар оруулна.
+- Хэрэглэгч бүрийн харах бичлэгийг Workhub-ийн бичлэгийн эрхээс (`role_company_permission`) асуулт бүрт тооцоолж, `row_filters` (`config/database.yaml`)-ээр query-д автоматаар оруулна. Хязгааргүй харах түвшин байхгүй.
 - Query бүр `readonly` transaction дотор, `statement_timeout`-той, мөрийн тооны хязгаартай ажиллана.
 
-| Permission | Хамрах хүрээ |
+Хэрэглэгч дараах хүсэлтүүдийг харна:
+
+| Юу | Хаанаас |
 |---|---|
-| `1` | Ажилтан: зөвхөн өөрийн бичлэгүүд |
-| `2` | Компанийн удирдлага: өөрийн компанийн бичлэгүүд |
-| `3` | Master: бүх өгөгдлийн сан |
+| Өөрийн үүсгэсэн хүсэлтүүд | `request.created_user_id` |
+| Өөрт нь батлахаар ирсэн, эсвэл өөрөө шийдвэр гаргасан хүсэлтүүд | `workflow_instance_steps.approver_user_id` (`pending`/`done`), `workflow_instance_step_actions.user_id` |
+| Жагсаалтын эрхтэй төрөл (төлбөр, PR, тээвэр, шаардах, бусад хүсэлт, зөвшөөрөл): эрх олгогдсон компаниудын бүх хүсэлт | `role_user` → `role_company_permission` → `permissions.code` (`payment_requests.list` г.м.), backend-ийн `RecordAccessService::companyIdsForList`-тэй ижил дүрэм |
+| Жагсаалтын эрхгүй бусад бүх төрөл (PO, үнийн санал, дуудлага, санал хүсэлт г.м.): role-ийн компаниудын бүх хүсэлт | `role_user` → `permission_record` (`company_id`, эсвэл `department_id`-ийн хамгийн дээд компани), PO болон дуудлагын dashboard-тай ижил дүрэм. Дуудлагын компани `department_id` эсвэл байршлаар (`request_call_location`) тодорхойлогдоно |
+
+Төрөл ба жагсаалтын эрхийн кодын харгалзааг `database.yaml`-ийн `access.list_permissions`-д тохируулна. Тэнд бичигдсэн төрлийг зөвхөн жагсаалтын эрхээр, бусад бүх төрлийг `permission_record`-оор нээнэ.
 
 ## Шаардлага
 
@@ -77,7 +82,7 @@ uv run uvicorn workhub_agent.api.app:app --reload --port 8000
 Гараар request илгээхэд зориулж богино хугацааны (2 цаг) JWT үүсгэх:
 
 ```sh
-uv run python -m workhub_agent.auth --user 1 --company 20 --permission 1
+uv run python -m workhub_agent.auth --user 1 --company 20
 # Signed: eyJhbGciOi...   <- энэ token-ыг ашиглана
 ```
 
@@ -103,13 +108,14 @@ docker compose down               # зогсоох
    - `agent.conversations` / `agent.turns` байхгүй, column дутуу, эсвэл role-д privilege (INSERT/UPDATE/`nextval` г.м.) дутуу;
    - `config/database.yaml`-д бичигдсэн table live DB-д байхгүй;
    - `config/prompt.md`-д үл мэдэгдэх эсвэл дутуу placeholder байна;
+   - DB role нь `role_company_permission`, `permissions`, `roles`, `role_user`, `permission_role`, `permission_record`, `request_call_location`-ийг унших эрхгүй;
    - `JWT_SECRET` 32 тэмдэгтээс богино, эсвэл заавал бөглөх secret хоосон.
 4. **End-to-end**: доорх API жишээгээр token үүсгэж, conversation нээгээд `/ask` дээр SSE stream `completed` event-ээр дуусч байгааг шалга.
 5. **Production тохиргоо**: `STREAM_VIEWER=False` байх; `POST /token` endpoint (authentication-гүйгээр дурын JWT үүсгэдэг, "to be deleted" гэж тэмдэглэсэн) production-д **гарах ёсгүй**.
 
 ## API
 
-`/health`-ээс бусад бүх endpoint `Authorization: Bearer <JWT>` header шаардана (HS256, claim-ууд: `user_id`, `company_id`, `permission`, `exp`). Token буруу бол `401`. Conversation-ийг зөвхөн үүсгэсэн хэрэглэгч нь харна, өөр хэрэглэгчийнх бол `404`.
+`/health`-ээс бусад бүх endpoint `Authorization: Bearer <JWT>` header шаардана (HS256, claim-ууд: `user_id`, `company_id`, `exp`; хуучин `permission` claim-ийг үл тооно). Token буруу бол `401`. Conversation-ийг зөвхөн үүсгэсэн хэрэглэгч нь харна, өөр хэрэглэгчийнх бол `404`.
 
 | Method | Path | Тайлбар |
 |---|---|---|
@@ -131,7 +137,7 @@ BASE=http://127.0.0.1:8000
 curl -s $BASE/health
 
 # 2. Token авах
-TOKEN=$(uv run python -m workhub_agent.auth --user 1 --company 20 --permission 1 | sed -n 's/^Signed: //p')
+TOKEN=$(uv run python -m workhub_agent.auth --user 1 --company 20 | sed -n 's/^Signed: //p')
 
 # 3. Conversation үүсгэх -> хариунаас "id"-г ав
 curl -s -X POST $BASE/conversations \
@@ -181,7 +187,9 @@ curl -s -X DELETE $BASE/conversations/$CONV -H "Authorization: Bearer $TOKEN"
 - **`config/database.yaml`**: agent зөвхөн энд тайлбарласан table-уудыг мэднэ.
   - `global_notes`: domain context (status-ийн дүрэм, ажилчдын хэрэглэдэг нэр томьёо).
   - `tables.<name>`: `description` ба утга нь ойлгомжгүй column-уудын тайлбар. Column нэр, type-ийг live DB-ээс уншина. `hidden_columns` нь column-ийг зөвхөн prompt-оос нуудаг, query-г хориглодоггүй.
-  - `row_filters.<level>.<table>`: permission 1, 2-т тухайн table-ийн query бүрт нэмэгдэх predicate (`{user_id}`, `{company_id}` token-оос орлуулагдана).
+  - `examples`: backend-ийн dashboard-уудын тооцоолдог аргаар бичсэн баталгаажсан жишээ query-үүд (асуулт, тайлбар, SQL). `:user_id` нь одоогийн хэрэглэгч.
+  - `access.list_permissions`: `request.related_table` → Workhub-ийн жагсаалтын эрхийн код. `access.request_scope`: хэрэглэгчийн харах `request`-ийн predicate (`{user_id}`, `{list_grants}`, `{unlisted_kinds}`, `{record_companies}`).
+  - `row_filters.<table>`: тухайн table-ийн query бүрт нэмэгдэх predicate (`{request_scope}`, `{user_id}` орлуулагдана).
 - Schema текст process бүрт нэг удаа build хийгддэг тул YAML засаад restart хий. Model-д очих текстийг харах: `uv run python src/scripts/preview_schema.py`.
 
 ## Development
@@ -204,7 +212,7 @@ TEST_DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/workhub_test uv run
 
 | Script | Зориулалт | Жишээ |
 |---|---|---|
-| `cli.py` | Terminal дээр интерактив chat, stream event-тэй | `uv run python src/scripts/cli.py --user 18625 --company 20 --permission 3` |
+| `cli.py` | Terminal дээр интерактив chat, stream event-тэй | `uv run python src/scripts/cli.py --user 18625 --company 20` |
 | `run.py` | Нэг асуулт, non-streaming | `uv run python src/scripts/run.py -p 1 -q "..."` |
 | `preview_schema.py` | Prompt-д орох schema текст (+ token тооцоо) | `uv run python src/scripts/preview_schema.py` |
 | `eval_prompt.py` | Монгол golden асуултуудаар prompt-ийг шалгах | `uv run python src/scripts/eval_prompt.py --out answers.md` |

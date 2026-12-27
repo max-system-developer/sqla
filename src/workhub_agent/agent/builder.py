@@ -5,6 +5,7 @@ from workhub_agent.agent.context import AgentDeps
 from workhub_agent.agent.prompt import (
     fill,
     load_template,
+    render_examples,
     run_values,
     static_values,
 )
@@ -22,12 +23,18 @@ def build_agent(
 ) -> Agent[AgentDeps]:
     template = load_template(settings.prompt_path)
     # Fixed for the process; the per-run values are filled in `instructions` below.
-    fixed = fill(template, static_values(settings, db_config.global_notes, schema_text))
+    fixed = fill(
+        template,
+        static_values(
+            settings, db_config.global_notes, schema_text, render_examples(db_config.examples)
+        ),
+    )
 
     def instructions(ctx: RunContextWrapper[AgentDeps], agent: Agent[AgentDeps]) -> str:
         deps = ctx.context
-        filters = deps.db_config.filters_for(deps.user)
-        return fill(fixed, run_values(settings, deps.user, filters))
+        filters = deps.db_config.filters_for(deps.access)
+        listed = deps.db_config.access.list_permissions
+        return fill(fixed, run_values(settings, deps.access, filters, listed))
 
     summary = None if settings.reasoning_summary == "none" else settings.reasoning_summary
     return Agent[AgentDeps](

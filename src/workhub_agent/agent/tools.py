@@ -30,7 +30,7 @@ async def run_query(ctx: RunContextWrapper[AgentDeps], status: str, sql: str, pu
     """
     deps = ctx.context
     try:
-        sql = prepare_query(sql, deps.db_config.filters_for(deps.user))
+        sql = prepare_query(sql, deps.db_config.filters_for(deps.access))
     except QueryRejected as error:
         return f"Query rejected: {error} Fix the SQL and try again."
 

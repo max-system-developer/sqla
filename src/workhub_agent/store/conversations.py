@@ -167,7 +167,9 @@ class TurnRecord(BaseModel):
 
     run_id: str
     user_id: int
-    permission: int
+    # Legacy column (agent.turns.permission is NOT NULL). Access no longer has levels: it is
+    # resolved from Workhub's record-access grants, so new turns store 0.
+    permission: int = 0
     question: str
     answer: str | None
     outcome: Literal["completed", "failed", "cancelled"]
